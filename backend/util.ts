@@ -301,6 +301,11 @@ export async function generateThumbnail(videoPath: string, thumbnailPath: string
         videoPath,
         "-t",
         "0.1",
+        // Always take the primary video stream. Some files carry a cover art image as
+        // another video stream, and ffmpeg prefers the one with the highest resolution,
+        // which has no frame at the seek position.
+        "-map",
+        "0:v:0",
         "-vf",
         // Generate thumbnail's width is always fixed
         // SAR = Storage Aspect Ratio, some videos let's say original resolution is 1440x1080, but the video is 16:9, so the SAR is 1.3333
@@ -312,12 +317,27 @@ export async function generateThumbnail(videoPath: string, thumbnailPath: string
         thumbnailPath,
     ], {
         stdout: "null",
-        stderr: "null",
+        stderr: "piped",
     });
 
     if (output.code !== 0) {
-        log.error("Error executing ffmpeg:", output.stderr);
+        const errorMsg = new TextDecoder().decode(output.stderr);
+        log.error("Error executing ffmpeg:", errorMsg);
         throw new Error(`Error executing ffmpeg: ${output.code}`);
+    }
+
+    // ffmpeg can exit with code 0 without writing anything, e.g. when no frame exists
+    // at the seek position. Without this check a missing file is served as a 404.
+    let thumbnailSize = 0;
+    try {
+        thumbnailSize = (await Deno.stat(thumbnailPath)).size;
+    } catch {
+        thumbnailSize = 0;
+    }
+    if (thumbnailSize === 0) {
+        const errorMsg = new TextDecoder().decode(output.stderr);
+        log.error("Thumbnail was not generated:", errorMsg);
+        throw new Error("Thumbnail was not generated");
     }
     log.debug(`Thumbnail generated at: ${thumbnailPath}`);
 }
